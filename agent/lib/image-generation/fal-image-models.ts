@@ -20,7 +20,7 @@
  */
 import type { ImageGenerationRequest } from "./image-generation-client.js";
 
-export type FalImageModelId = "gpt-image-2.6-flare" | "seedream-5.5";
+export type FalImageModelId = "gpt-image-2.6-flare" | "seedream-5.5" | "nano-banana-2";
 
 type PixelSize = { height: number; width: number };
 
@@ -58,6 +58,20 @@ export const FAL_IMAGE_MODELS: Readonly<Record<FalImageModelId, FalImageModel>> 
       auto: "auto_1.5K",
     },
     textToImage: "bytedance/seedream/v5.5/text-to-image",
+  },
+  // Mia fork (28 November 2026): Gemini Nano Banana 2 behind the self-hosted shim (`FAL_QUEUE_ORIGIN`); the shim
+  // ignores the endpoint and maps `image_size` to the nearest Gemini aspect ratio, so sizes follow seedream's table.
+  "nano-banana-2": {
+    edit: "gemini/nano-banana-2/edit",
+    estimatedUsd: () => null,
+    fixed: {},
+    sizes: {
+      "1024x1024": { height: 1_536, width: 1_536 },
+      "1024x1536": { height: 1_944, width: 1_296 },
+      "1536x1024": { height: 1_296, width: 1_944 },
+      auto: "auto_1.5K",
+    },
+    textToImage: "gemini/nano-banana-2/text-to-image",
   },
 };
 

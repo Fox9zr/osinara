@@ -34,7 +34,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { readBoundedBody } from "../bounded-body.js";
 import { asRecord } from "../json-value.js";
 
-export const QUEUE_ORIGIN = "https://queue.fal.run";
+/** `FAL_QUEUE_ORIGIN` (Mia fork, 28 November 2026): a self-hosted shim may stand in for fal's queue. */
+export const QUEUE_ORIGIN = (process.env.FAL_QUEUE_ORIGIN?.trim() || "https://queue.fal.run").replace(/\/+$/, "");
 /** A result with its picture inline (`MAX_IMAGE_BYTES` as base64) and room for its JSON. */
 const ANSWER_MAX_BYTES = 48 * 1_024 * 1_024;
 const RETRY_BASE_DELAY_MS = 1_000;

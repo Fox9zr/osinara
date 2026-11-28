@@ -1,0 +1,91 @@
+# INTENT: build and publish the six production images of the Mia fork (Fox9zr/osinara, branch mia-custom) to GHCR.
+# Mirrors the upstream `images` job of ci-release.yaml; upstream guards publication to ilkruglov/osinara, so a fork
+# needs its own workflow. Images are tagged `mia-<sha7>` and `mia-latest`; digests are uploaded as artifacts.
+name: Mia fork images
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mia-custom]
+
+concurrency:
+  group: mia-images-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  images:
+    name: Build and push ${{ matrix.name }} image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: app
+            target: runtime
+            image: ghcr.io/fox9zr/osinara-app
+          - name: sandbox-runtime
+            target: sandbox-runtime
+            image: ghcr.io/fox9zr/osinara-sandbox-runtime
+          - name: sandbox-runner
+            target: sandbox-runner
+            image: ghcr.io/fox9zr/osinara-sandbox-runner
+          - name: sandbox-egress-proxy
+            target: sandbox-egress-proxy
+            image: ghcr.io/fox9zr/osinara-sandbox-egress-proxy
+          - name: edge
+            target: edge
+            image: ghcr.io/fox9zr/osinara-edge
+          - name: memory-embedding
+            target: memory-embedding
+            image: ghcr.io/fox9zr/osinara-memory-embedding
+    steps:
+      - name: Check out
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+
+      - name: Sign in to GHCR with the automatic token
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          build-args: |
+            OCI_SOURCE=https://github.com/${{ github.repository }}
+            OCI_VERSION=${{ github.sha }}
+            OCI_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=mia-${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=mia-${{ matrix.name }}
+          context: .
+          push: true
+          tags: |
+            ${{ matrix.image }}:mia-${{ github.sha }}
+            ${{ matrix.image }}:mia-latest
+          target: ${{ matrix.target }}
+
+      - name: Record the digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p digests
+          printf '%s' "${{ steps.build.outputs.digest }}" > "digests/${{ matrix.name }}"
+          cat "digests/${{ matrix.name }}"
+
+      - name: Upload the digest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: digest-${{ matrix.name }}
+          path: digests/${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 30
