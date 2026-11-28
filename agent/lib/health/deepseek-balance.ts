@@ -2,7 +2,7 @@
  * DeepSeek account balance.
  *
  * Exports:
- * - `DeepSeekBalance`: availability and USD total.
+ * - `DeepSeekBalance`: availability, USD and CNY amounts, and their sum in USD.
  * - `readDeepSeekBalance`: `GET /user/balance`, or null when unreadable or not DeepSeek.
  * - `readConfiguredDeepSeekBalance`: the production reader from the model provider config.
  * - `formatDeepSeekBalance`: the digest or alert line, marked as a warning when the bot is at risk.
@@ -18,10 +18,22 @@ import { modelProviderConfig } from "../model-provider-config.js";
 
 const DEEPSEEK_BALANCE_URL = "https://api.deepseek.com/user/balance";
 const DEEPSEEK_BALANCE_TIMEOUT_MS = 10_000;
+/** `BALANCE_CNY_TO_USD_RATE`: one CNY in USD for the DeepSeek account total (Mia fork, 28 November 2026). Default ≈ 7,1 ¥ per $. */
+const DEFAULT_CNY_TO_USD_RATE = 0.14;
 
 export interface DeepSeekBalance {
   readonly available: boolean;
+  /** USD plus CNY converted at the configured rate. */
   readonly totalUsd: number;
+  /** Absent when a caller only knows the total. */
+  readonly usd?: number;
+  readonly cny?: number;
+}
+
+function cnyToUsdRate(): number {
+  const raw = process.env.BALANCE_CNY_TO_USD_RATE?.trim();
+  const parsed = raw ? Number(raw) : Number.NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_CNY_TO_USD_RATE;
 }
 
 export interface DeepSeekBalanceInput {
@@ -49,19 +61,29 @@ export async function readDeepSeekBalance(
     });
     if (!response.ok) return unreadable(`http_${response.status}`);
     const body = (await response.json()) as { balance_infos?: unknown; is_available?: unknown };
-    const usd = Array.isArray(body.balance_infos)
-      ? body.balance_infos.find(
-          (entry): entry is { total_balance: string } =>
-            typeof entry === "object" &&
-            entry !== null &&
-            (entry as { currency?: unknown }).currency === "USD" &&
-            typeof (entry as { total_balance?: unknown }).total_balance === "string",
-        )
-      : undefined;
-    const total = usd === undefined ? Number.NaN : Number(usd.total_balance);
-    if (typeof body.is_available !== "boolean" || !Number.isFinite(total))
+    const amount = (currency: string): number =>
+      Array.isArray(body.balance_infos)
+        ? body.balance_infos
+            .filter(
+              (entry) =>
+                typeof entry === "object" &&
+                entry !== null &&
+                (entry as { currency?: unknown }).currency === currency &&
+                typeof (entry as { total_balance?: unknown }).total_balance === "string",
+            )
+            .reduce((sum, entry) => sum + Number((entry as { total_balance: string }).total_balance), 0)
+        : Number.NaN;
+    const usd = amount("USD");
+    const cny = amount("CNY");
+    if (typeof body.is_available !== "boolean" || !Number.isFinite(usd))
       return unreadable("malformed");
-    return { available: body.is_available, totalUsd: total };
+    const safeCny = Number.isFinite(cny) ? cny : 0;
+    return {
+      available: body.is_available,
+      usd,
+      cny: safeCny,
+      totalUsd: Math.round((usd + safeCny * cnyToUsdRate()) * 100) / 100,
+    };
   } catch (error) {
     return unreadable(error instanceof Error ? error.name : "unknown");
   }
@@ -74,6 +96,10 @@ export async function readConfiguredDeepSeekBalance(): Promise<DeepSeekBalance |
     baseUrl: modelProviderConfig.agent.transport.baseUrl,
     provider: modelProviderConfig.provider,
   });
+}
+
+function cny(value: number): string {
+  return `${value.toFixed(2).replace(".", ",")} ¥`;
 }
 
 function usd(value: number): string {
@@ -95,9 +121,11 @@ export function formatDeepSeekBalance(
       warning: true,
     };
   }
+  const cnyPart = balance.cny ?? 0;
+  const breakdown = cnyPart > 0 ? ` (USD ${usd(balance.usd ?? balance.totalUsd - cnyPart * cnyToUsdRate())} + CNY ${cny(cnyPart)} ≈ ${usd(cnyPart * cnyToUsdRate())})` : "";
   if (balance.totalUsd < thresholdUsd) {
     return {
-      text: `DeepSeek: баланс ${usd(balance.totalUsd)}, ниже порога ${usd(thresholdUsd)}. Пополните счёт, иначе бот перестанет отвечать.`,
+      text: `DeepSeek: баланс ${usd(balance.totalUsd)}${breakdown}, ниже порога ${usd(thresholdUsd)}. Пополните счёт, иначе бот перестанет отвечать.`,
       warning: true,
     };
   }

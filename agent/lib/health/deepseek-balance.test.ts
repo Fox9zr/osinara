@@ -2,7 +2,8 @@
  * DeepSeek balance reader tests.
  *
  * Constructs covered:
- * - Only a DeepSeek installation asks; the USD entry of a good answer is read.
+ * - Only a DeepSeek installation asks; the USD and CNY entries of a good answer are summed into USD
+ *   at the `BALANCE_CNY_TO_USD_RATE` rate (Mia fork, 28 November 2026).
  * - A missing key, an HTTP error and a malformed body give null and a log line, never a throw.
  * - The digest line warns when requests are blocked or the balance is under the threshold, and
  *   otherwise reports the balance with the day's spend.
@@ -31,10 +32,25 @@ describe("readDeepSeekBalance", () => {
         fetch,
         provider: "deepseek",
       }),
-    ).resolves.toEqual({ available: true, totalUsd: 12.34 });
+    ).resolves.toEqual({ available: true, totalUsd: 12.48, usd: 12.34, cny: 1 });
     expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(
       "https://api.deepseek.com/user/balance",
     );
+  });
+
+  it("adds the CNY balance at the configured rate (owner decision of 28 November 2026)", async () => {
+    vi.stubEnv("BALANCE_CNY_TO_USD_RATE", "0.2");
+    try {
+      const balance = await readDeepSeekBalance({
+        apiKey: "k",
+        baseUrl: "https://api.deepseek.com",
+        fetch: fetchWith(200, { balance_infos: [{ currency: "CNY", total_balance: "50.00" }], is_available: true }),
+        provider: "deepseek",
+      });
+      expect(balance).toEqual({ available: true, totalUsd: 10, usd: 0, cny: 50 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("asks nothing of a non-DeepSeek provider or host", async () => {
@@ -97,6 +113,11 @@ describe("formatDeepSeekBalance", () => {
       warning: true,
     });
     expect(formatDeepSeekBalance({ available: true, totalUsd: 3.5 }, 5)?.warning).toBe(true);
+    expect(formatDeepSeekBalance({ available: true, totalUsd: 2.9, cny: 10 }, 3)).toEqual({
+      text: "DeepSeek: баланс 2,90 $ (USD 1,50 $ + CNY 10,00 ¥ ≈ 1,40 $), ниже порога 3,00 $. Пополните счёт, иначе бот перестанет отвечать.",
+      warning: true,
+    });
+    expect(formatDeepSeekBalance({ available: true, totalUsd: 3.0, cny: 0 }, 3)?.warning).toBe(false);
     expect(formatDeepSeekBalance({ available: true, totalUsd: 12.5 }, 5, -1.2)).toEqual({
       text: "DeepSeek: баланс 12,50 $, за сутки −1,20 $.",
       warning: false,
