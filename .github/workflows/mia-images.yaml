@@ -104,3 +104,48 @@ jobs:
           path: digests/${{ matrix.name }}
           if-no-files-found: error
           retention-days: 30
+
+  # Offline delivery: tarballs of the six images for hosts that cannot log in to GHCR (Mia on 5772).
+  # `docker load` does not restore repo digests, so the receiving host pins the `mia-<sha>` tags instead.
+  bundle:
+    name: Image tarballs
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - name: app
+            image: ghcr.io/fox9zr/osinara-app
+          - name: edge
+            image: ghcr.io/fox9zr/osinara-edge
+          - name: memory-embedding
+            image: ghcr.io/fox9zr/osinara-memory-embedding
+          - name: sandbox-runner
+            image: ghcr.io/fox9zr/osinara-sandbox-runner
+          - name: sandbox-egress-proxy
+            image: ghcr.io/fox9zr/osinara-sandbox-egress-proxy
+          - name: sandbox-runtime
+            image: ghcr.io/fox9zr/osinara-sandbox-runtime
+    steps:
+      - name: Sign in to GHCR with the automatic token
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull, save and split
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          docker pull "${{ matrix.image }}:mia-${{ github.sha }}"
+          docker save "${{ matrix.image }}:mia-${{ github.sha }}" | gzip -1 | split -b 1500m -d - "out/${{ matrix.name }}.tar.gz.part."
+          ls -l out
+      - name: Upload the tarball parts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bundle-${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
