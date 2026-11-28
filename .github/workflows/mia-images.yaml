@@ -17,8 +17,23 @@ permissions:
   packages: write
 
 jobs:
+  test:
+    name: Unit tests (image generation)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: Node version
+        run: node -v  # ubuntu-latest runner node; the Docker build uses node 24 from the Dockerfile
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Test
+        run: npx vitest run agent/lib/image-generation
+
   images:
     name: Build and push ${{ matrix.name }} image
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
